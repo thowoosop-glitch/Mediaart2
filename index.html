@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KitKat Piano</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            kitkat: {
+              pink: '#D81B60',
+              red: '#C62828',
+              brown: '#5D4037',
+              cocoa: '#3E2723',
+              cream: '#EFEBE9',
+              gold: '#FFD54F',
+            },
+          },
+          fontFamily: {
+            display: ['"Segoe UI"', 'system-ui', 'sans-serif'],
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    html, body {
+      margin: 0;
+      height: 100%;
+      overflow: hidden;
+      background: #1a0a0a;
+    }
+    #video {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      opacity: 0;
+      pointer-events: none;
+    }
+    .brand-shadow {
+      text-shadow: 0 2px 0 rgba(0, 0, 0, 0.35), 0 8px 24px rgba(198, 40, 40, 0.45);
+    }
+    .pulse-ring {
+      animation: pulseRing 1.6s ease-out infinite;
+    }
+    @keyframes pulseRing {
+      0% { transform: scale(0.85); opacity: 0.7; }
+      70% { transform: scale(1.25); opacity: 0; }
+      100% { opacity: 0; }
+    }
+    .fade-in {
+      animation: fadeIn 0.45s ease-out both;
+    }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+  </style>
+</head>
+<body class="font-display text-white">
+  <div class="relative w-screen h-screen bg-kitkat-cocoa">
+    <video id="video" playsinline autoplay muted></video>
+    <canvas id="canvas" class="absolute inset-0 w-full h-full block"></canvas>
+
+    <header class="absolute top-0 inset-x-0 z-20 pointer-events-none">
+      <div class="mx-auto mt-4 w-[min(92vw,720px)] rounded-2xl border border-white/15 bg-gradient-to-r from-kitkat-red/90 via-kitkat-pink/85 to-kitkat-red/90 px-5 py-3 shadow-xl backdrop-blur-sm fade-in">
+        <div class="flex items-center justify-between gap-3">
+          <div>
+            <p class="text-[10px] tracking-[0.35em] uppercase text-white/80">Have a break</p>
+            <h1 class="text-2xl sm:text-3xl font-black tracking-wide brand-shadow">KitKat Piano</h1>
+          </div>
+          <div class="text-right text-xs sm:text-sm text-white/90 leading-snug">
+            <p>검지 끝으로 키를 터치</p>
+            <p class="opacity-80">아래로 누르면 연주됩니다</p>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <div id="overlay" class="absolute inset-0 z-30 flex items-center justify-center bg-gradient-to-b from-kitkat-cocoa/95 via-kitkat-brown/90 to-kitkat-cocoa/95">
+      <div class="w-[min(92vw,440px)] rounded-3xl border border-white/20 bg-gradient-to-br from-kitkat-red to-kitkat-pink p-8 text-center shadow-2xl fade-in">
+        <div class="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-white/15 relative">
+          <div class="absolute inset-0 rounded-2xl border-2 border-kitkat-gold/60 pulse-ring"></div>
+          <span class="text-3xl font-black">K</span>
+        </div>
+        <h2 class="text-2xl font-black tracking-wide mb-2">KitKat Piano</h2>
+        <p id="statusText" class="text-sm text-white/90 mb-6 leading-relaxed">
+          웹캠과 손 추적 모델을 준비 중입니다…
+        </p>
+        <button
+          id="startBtn"
+          disabled
+          class="w-full rounded-xl bg-white px-6 py-3 text-kitkat-red font-bold tracking-wide shadow-lg transition enabled:hover:scale-[1.02] enabled:active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          로딩 중…
+        </button>
+        <p class="mt-4 text-[11px] text-white/70">카메라 권한이 필요합니다 · HTTPS 또는 localhost</p>
+      </div>
+    </div>
+
+    <footer class="absolute bottom-3 inset-x-0 z-20 pointer-events-none flex justify-center">
+      <div id="hint" class="hidden rounded-full bg-black/45 px-4 py-2 text-xs text-kitkat-cream/90 backdrop-blur-sm border border-white/10">
+        C · D · E · F · G · A · B · C &nbsp;|&nbsp; 검지 팁으로 초콜릿을 눌러보세요
+      </div>
+    </footer>
+  </div>
+
+  <script type="module">
+    import {
+      HandLandmarker,
+      FilesetResolver,
+    } from 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm';
+
+    const NOTES = [
+      { name: 'C', freq: 261.63 },
+      { name: 'D', freq: 293.66 },
+      { name: 'E', freq: 329.63 },
+      { name: 'F', freq: 349.23 },
+      { name: 'G', freq: 392.0 },
+      { name: 'A', freq: 440.0 },
+      { name: 'B', freq: 493.88 },
+      { name: 'C', freq: 523.25 },
+    ];
+
+    const COLORS = {
+      red: '#C62828',
+      pink: '#D81B60',
+      wrap: '#B71C1C',
+      chocolate: '#5D4037',
+      lightChoco: '#8D6E63',
+      cream: '#EFEBE9',
+      gold: '#FFD54F',
+      goldDeep: '#FFC107',
+    };
+
+    const video = document.getElementById('video');
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const overlay = document.getElementById('overlay');
+    const statusText = document.getElementById('statusText');
+    const startBtn = document.getElementById('startBtn');
+    const hint = document.getElementById('hint');
+
+    let handLandmarker = null;
+    let audioCtx = null;
+    let running = false;
+    let lastVideoTime = -1;
+    let keys = [];
+    let particles = [];
+    let finger = null;
+    let prevFingerY = null;
+    let lastPressTime = {};
+
+    // Cover + mirror mapping shared by video draw and landmark projection
+    let view = { sx: 0, sy: 0, sw: 0, sh: 0, dx: 0, dy: 0, dw: 0, dh: 0 };
+
+    function ensureAudio() {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      return audioCtx;
+    }
+
+    function playNote(freq) {
+      const ac = ensureAudio();
+      const now = ac.currentTime;
+      const osc1 = ac.createOscillator();
+      const osc2 = ac.createOscillator();
+      const gain = ac.createGain();
+      const filter = ac.createBiquadFilter();
+
+      osc1.type = 'triangle';
+      osc2.type = 'sine';
+      osc1.frequency.setValueAtTime(freq, now);
+      osc2.frequency.setValueAtTime(freq * 2, now);
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(2200, now);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(0.28, now + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.12, now + 0.12);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.55);
+
+      osc1.connect(filter);
+      osc2.connect(filter);
+      filter.connect(gain);
+      gain.connect(ac.destination);
+      osc1.start(now);
+      osc2.start(now);
+      osc1.stop(now + 0.6);
+      osc2.stop(now + 0.6);
+    }
+
+    function spawnParticles(x, y, count = 28) {
+      for (let i = 0; i < count; i++) {
+        const isGold = Math.random() < 0.4;
+        const angle = -Math.PI / 2 + (Math.random() - 0.5) * Math.PI * 1.2;
+        const speed = 2.5 + Math.random() * 6;
+        particles.push({
+          x, y,
+          vx: Math.cos(angle) * speed + (Math.random() - 0.5) * 2,
+          vy: Math.sin(angle) * speed - (1 + Math.random() * 3),
+          life: 1,
+          decay: 0.012 + Math.random() * 0.02,
+          size: 2 + Math.random() * 4,
+          color: isGold
+            ? (Math.random() < 0.5 ? COLORS.gold : COLORS.goldDeep)
+            : (Math.random() < 0.5 ? COLORS.chocolate : COLORS.lightChoco),
+          rot: Math.random() * Math.PI,
+          rotV: (Math.random() - 0.5) * 0.3,
+        });
+      }
+    }
+
+    function updateParticles() {
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.x += p.vx;
+        p.y += p.vy;
+        p.vy += 0.18;
+        p.vx *= 0.99;
+        p.rot += p.rotV;
+        p.life -= p.decay;
+        if (p.life <= 0) particles.splice(i, 1);
+      }
+    }
+
+    function drawParticles() {
+      for (const p of particles) {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, p.life);
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot);
+        ctx.fillStyle = p.color;
+        ctx.fillRect(-p.size / 2, -p.size / 2, p.size, p.size * 0.7);
+        ctx.restore();
+      }
+    }
+
+    function layoutKeys(w, h) {
+      const marginX = w * 0.04;
+      const gap = w * 0.012;
+      const keyW = (w - marginX * 2 - gap * 7) / 8;
+      const keyH = Math.min(h * 0.34, 260);
+      const keyY = h - keyH - h * 0.06;
+
+      keys = NOTES.map((note, i) => ({
+        ...note,
+        index: i,
+        x: marginX + i * (keyW + gap),
+        y: keyY,
+        w: keyW,
+        h: keyH,
+        press: 0,
+        breakProg: 0,
+      }));
+    }
+
+    function drawRoundedRect(x, y, w, h, r) {
+      const rr = Math.min(r, w / 2, h / 2);
+      ctx.beginPath();
+      ctx.moveTo(x + rr, y);
+      ctx.arcTo(x + w, y, x + w, y + h, rr);
+      ctx.arcTo(x + w, y + h, x, y + h, rr);
+      ctx.arcTo(x, y + h, x, y, rr);
+      ctx.arcTo(x, y, x + w, y, rr);
+      ctx.closePath();
+    }
+
+    function drawKitKatKey(key) {
+      const pressOffset = key.press * 10;
+      const x = key.x;
+      const y = key.y + pressOffset;
+      const w = key.w;
+      const h = key.h - pressOffset;
+      const r = Math.min(14, w * 0.12);
+
+      ctx.fillStyle = 'rgba(0,0,0,0.35)';
+      drawRoundedRect(x + 3, key.y + key.h - 8, w, 10, 6);
+      ctx.fill();
+
+      ctx.save();
+      ctx.globalAlpha = 0.9;
+      const grad = ctx.createLinearGradient(x, y, x, y + h);
+      grad.addColorStop(0, COLORS.pink);
+      grad.addColorStop(0.45, COLORS.red);
+      grad.addColorStop(1, COLORS.wrap);
+      ctx.fillStyle = grad;
+      drawRoundedRect(x, y, w, h, r);
+      ctx.fill();
+      ctx.restore();
+
+      const pad = Math.max(6, w * 0.08);
+      const ix = x + pad;
+      const iy = y + pad + 4;
+      const iw = w - pad * 2;
+      const ih = h - pad * 2 - 18;
+
+      const choco = ctx.createLinearGradient(ix, iy, ix + iw, iy + ih);
+      choco.addColorStop(0, '#8D6E63');
+      choco.addColorStop(0.35, '#6D4C41');
+      choco.addColorStop(1, '#3E2723');
+      ctx.fillStyle = choco;
+      drawRoundedRect(ix, iy, iw, ih, r * 0.55);
+      ctx.fill();
+
+      const segs = 4;
+      const segGap = 2;
+      const segH = (ih - segGap * (segs - 1)) / segs;
+      for (let s = 0; s < segs; s++) {
+        const sy = iy + s * (segH + segGap);
+        ctx.fillStyle = 'rgba(255,255,255,0.12)';
+        ctx.fillRect(ix + 3, sy + 2, iw - 6, 2);
+        if (s < segs - 1) {
+          ctx.fillStyle = 'rgba(0,0,0,0.28)';
+          ctx.fillRect(ix + 2, sy + segH, iw - 4, segGap);
+        }
+        if (key.breakProg > 0) {
+          const crack = key.breakProg;
+          ctx.strokeStyle = `rgba(255, 213, 79, ${0.55 * crack})`;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          const cx = ix + iw * (0.3 + (s % 2) * 0.25);
+          ctx.moveTo(cx, sy + 2);
+          ctx.lineTo(cx + 6 * crack, sy + segH * 0.45);
+          ctx.lineTo(cx - 4 * crack, sy + segH - 2);
+          ctx.stroke();
+        }
+      }
+
+      const shine = ctx.createLinearGradient(ix, iy, ix, iy + ih * 0.35);
+      shine.addColorStop(0, 'rgba(255,255,255,0.22)');
+      shine.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = shine;
+      drawRoundedRect(ix, iy, iw, ih * 0.4, r * 0.4);
+      ctx.fill();
+
+      ctx.fillStyle = COLORS.cream;
+      ctx.font = `bold ${Math.max(14, Math.min(22, w * 0.28))}px "Segoe UI", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(key.name, x + w / 2, y + h - 14);
+
+      if (key.press > 0.05) {
+        ctx.strokeStyle = `rgba(255, 213, 79, ${0.55 * key.press})`;
+        ctx.lineWidth = 3;
+        drawRoundedRect(x + 2, y + 2, w - 4, h - 4, r);
+        ctx.stroke();
+      }
+    }
+
+    function drawFingerCursor(f) {
+      if (!f) return;
+      ctx.beginPath();
+      ctx.arc(f.x, f.y, 16, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(216, 27, 96, 0.35)';
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(f.x, f.y, 7, 0, Math.PI * 2);
+      ctx.fillStyle = COLORS.gold;
+      ctx.fill();
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+
+    function hitKey(px, py) {
+      for (const key of keys) {
+        if (px >= key.x && px <= key.x + key.w && py >= key.y && py <= key.y + key.h) {
+          return key;
+        }
+      }
+      return null;
+    }
+
+    function triggerKey(key) {
+      const now = performance.now();
+      if (lastPressTime[key.index] && now - lastPressTime[key.index] < 220) return;
+      lastPressTime[key.index] = now;
+      key.press = 1;
+      key.breakProg = 1;
+      playNote(key.freq);
+      spawnParticles(key.x + key.w / 2, key.y + key.h * 0.35, 32);
+    }
+
+    function updateKeys() {
+      for (const key of keys) {
+        key.press = Math.max(0, key.press - 0.06);
+        key.breakProg = Math.max(0, key.breakProg - 0.04);
+      }
+    }
+
+    /** object-fit: cover crop in CSS-pixel destination space */
+    function computeView(cssW, cssH) {
+      const vw = video.videoWidth;
+      const vh = video.videoHeight;
+      if (!vw || !vh || !cssW || !cssH) {
+        view = { sx: 0, sy: 0, sw: 0, sh: 0, dx: 0, dy: 0, dw: cssW, dh: cssH };
+        return;
+      }
+
+      const videoRatio = vw / vh;
+      const canvasRatio = cssW / cssH;
+      let sx, sy, sw, sh;
+      if (videoRatio > canvasRatio) {
+        sh = vh;
+        sw = vh * canvasRatio;
+        sx = (vw - sw) / 2;
+        sy = 0;
+      } else {
+        sw = vw;
+        sh = vw / canvasRatio;
+        sx = 0;
+        sy = (vh - sh) / 2;
+      }
+      view = { sx, sy, sw, sh, dx: 0, dy: 0, dw: cssW, dh: cssH };
+    }
+
+    /** MediaPipe normalized landmark → canvas CSS pixel (cover + mirror) */
+    function landmarkToCanvas(lm) {
+      const vw = video.videoWidth;
+      const vh = video.videoHeight;
+      const { sx, sy, sw, sh, dx, dy, dw, dh } = view;
+      const u = (lm.x * vw - sx) / sw;
+      const v = (lm.y * vh - sy) / sh;
+      return {
+        x: dx + (1 - u) * dw,
+        y: dy + v * dh,
+      };
+    }
+
+    function drawMirroredVideo() {
+      const { sx, sy, sw, sh, dx, dy, dw, dh } = view;
+      if (!sw || !sh) return;
+      ctx.save();
+      ctx.translate(dx + dw, dy);
+      ctx.scale(-1, 1);
+      ctx.drawImage(video, sx, sy, sw, sh, 0, 0, dw, dh);
+      ctx.restore();
+    }
+
+    async function initHandLandmarker() {
+      statusText.textContent = 'MediaPipe Hand Landmarker 로딩 중…';
+      const vision = await FilesetResolver.forVisionTasks(
+        'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm'
+      );
+      const modelAssetPath =
+        'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+      try {
+        handLandmarker = await HandLandmarker.createFromOptions(vision, {
+          baseOptions: { modelAssetPath, delegate: 'GPU' },
+          runningMode: 'VIDEO',
+          numHands: 1,
+        });
+      } catch {
+        handLandmarker = await HandLandmarker.createFromOptions(vision, {
+          baseOptions: { modelAssetPath, delegate: 'CPU' },
+          runningMode: 'VIDEO',
+          numHands: 1,
+        });
+      }
+    }
+
+    async function startCamera() {
+      statusText.textContent = '웹캠을 요청하는 중…';
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false,
+      });
+      video.srcObject = stream;
+      await video.play();
+      resize();
+    }
+
+    function resize() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+      canvas.style.width = w + 'px';
+      canvas.style.height = h + 'px';
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      computeView(w, h);
+      layoutKeys(w, h);
+    }
+
+    function detectHands() {
+      if (!handLandmarker || video.readyState < 2) return;
+      if (lastVideoTime === video.currentTime) return;
+      lastVideoTime = video.currentTime;
+
+      const result = handLandmarker.detectForVideo(video, performance.now());
+      if (result.landmarks && result.landmarks.length > 0) {
+        const lm = result.landmarks[0];
+        const tip = lm[8];
+        const pip = lm[6];
+        const pos = landmarkToCanvas(tip);
+        finger = { x: pos.x, y: pos.y };
+
+        const hit = hitKey(finger.x, finger.y);
+        const downward = prevFingerY !== null && finger.y - prevFingerY > 5;
+        const bent = tip.y > pip.y + 0.015;
+
+        if (hit && (downward || bent) && finger.y > hit.y + hit.h * 0.12) {
+          triggerKey(hit);
+        }
+        prevFingerY = finger.y;
+      } else {
+        finger = null;
+        prevFingerY = null;
+      }
+    }
+
+    function frame() {
+      if (!running) return;
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+
+      ctx.clearRect(0, 0, w, h);
+      computeView(w, h);
+      drawMirroredVideo();
+      detectHands();
+      updateKeys();
+      updateParticles();
+
+      for (const key of keys) drawKitKatKey(key);
+      drawParticles();
+      drawFingerCursor(finger);
+
+      requestAnimationFrame(frame);
+    }
+
+    async function bootstrap() {
+      try {
+        await initHandLandmarker();
+        statusText.textContent = '준비 완료! 시작을 눌러 카메라를 켜세요.';
+        startBtn.disabled = false;
+        startBtn.textContent = '시작하기 — Have a break';
+      } catch (err) {
+        console.error(err);
+        statusText.textContent = '모델 로딩 실패: ' + (err.message || err);
+        startBtn.disabled = true;
+        startBtn.textContent = '다시 새로고침 해주세요';
+      }
+    }
+
+    startBtn.addEventListener('click', async () => {
+      startBtn.disabled = true;
+      startBtn.textContent = '카메라 연결 중…';
+      try {
+        ensureAudio();
+        await startCamera();
+        overlay.classList.add('hidden');
+        hint.classList.remove('hidden');
+        running = true;
+        requestAnimationFrame(frame);
+      } catch (err) {
+        console.error(err);
+        statusText.textContent = '카메라 접근 실패: 권한을 허용해 주세요.';
+        startBtn.disabled = false;
+        startBtn.textContent = '다시 시도';
+        overlay.classList.remove('hidden');
+      }
+    });
+
+    window.addEventListener('resize', () => {
+      if (running) resize();
+    });
+
+    bootstrap();
+  </script>
+</body>
+</html>
